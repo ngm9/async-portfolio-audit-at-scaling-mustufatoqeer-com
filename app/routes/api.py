@@ -1,51 +1,49 @@
-from fastapi import APIRouter, Depends, BackgroundTasks
-from sqlalchemy.future import select
+from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.database import get_db
-from app.models.models import Portfolio, Trade, MarketData, AuditLog
-from app.schemas.schemas import TradeSummary, TradeOut, AuditLogOut, PortfolioSummary
-from sqlalchemy import func
-import datetime
+from app.exceptions import PortfolioNotFoundError
+from app.http_errors import portfolio_not_found
+from app.logging_config import get_logger
+from app.schemas.schemas import AuditLogOut, PortfolioSummary, TradeOut, TradeSummary
+from app.services.audit_service import AuditService
+from app.services.portfolio_service import PortfolioService
+from app.services.trade_service import TradeService
+
+logger = get_logger(__name__)
 router = APIRouter()
 
+
 @router.get("/portfolio/{portfolio_id}/summary", response_model=PortfolioSummary)
-async def get_portfolio_summary(portfolio_id: int, db: AsyncSession = Depends(get_db)):
-    trades_res = await db.execute(select(Trade).where(Trade.portfolio_id == portfolio_id))
-    trades = trades_res.scalars().all()
-    total_amount = sum(t.amount for t in trades)
-    total_trades = len(trades)
-    tickers = set(t.ticker for t in trades)
-    return PortfolioSummary(
-        portfolio_id=portfolio_id,
-        total_trades=total_trades,
-        total_amount=total_amount,
-        tickers=list(tickers)
-    )
+async def get_portfolio_summary(
+    portfolio_id: int, db: AsyncSession = Depends(get_db)
+) -> PortfolioSummary:
+    return await PortfolioService(db).get_summary(portfolio_id)
+
 
 @router.post("/portfolio/{portfolio_id}/trade", response_model=TradeOut)
-async def make_trade(portfolio_id: int, trade: TradeSummary, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db)):
-    t = Trade(
-        portfolio_id=portfolio_id,
-        ticker=trade.ticker,
-        side=trade.side,
-        amount=trade.amount,
-        price=trade.price,
-        trade_time=datetime.datetime.utcnow(),
-        status="executed"
-    )
-    db.add(t)
-    await db.commit()
-    await db.refresh(t)
-    background_tasks.add_task(audit_trade_event, t.id, 'TRADE_EXECUTED', db)
-    return TradeOut(id=t.id, ticker=t.ticker, portfolio_id=t.portfolio_id, side=t.side, amount=t.amount, price=t.price, trade_time=str(t.trade_time), status=t.status)
+async def make_trade(
+    portfolio_id: int,
+    trade: TradeSummary,
+    db: AsyncSession = Depends(get_db),
+) -> TradeOut:
+    try:
+        result = await TradeService(db).execute_trade(portfolio_id, trade)
+        logger.info(
+            "trade_executed portfolio_id=%s trade_id=%s ticker=%s",
+            portfolio_id,
+            result.id,
+            result.ticker,
+        )
+        return result
+    except PortfolioNotFoundError as exc:
+        logger.warning("portfolio_not_found portfolio_id=%s", portfolio_id)
+        raise portfolio_not_found(exc) from exc
+
 
 @router.get("/audit/{trade_id}", response_model=list[AuditLogOut])
-async def get_audit_logs(trade_id: int, db: AsyncSession = Depends(get_db)):
-    q = await db.execute(select(AuditLog).where(AuditLog.trade_id == trade_id).order_by(AuditLog.log_timestamp.desc()))
-    logs = q.scalars().all()
-    return [AuditLogOut(id=l.id, event_type=l.event_type, log_timestamp=str(l.log_timestamp), event_data=l.event_data) for l in logs]
+async def get_audit_logs(
+    trade_id: int, db: AsyncSession = Depends(get_db)
+) -> list[AuditLogOut]:
+    return await AuditService(db).get_logs_for_trade(trade_id)
 
-async def audit_trade_event(trade_id: int, event_type: str, db: AsyncSession):
-    a = AuditLog(trade_id=trade_id, event_type=event_type, event_data={"msg": "Executed trade"}, log_timestamp=datetime.datetime.utcnow())
-    db.add(a)
-    await db.commit()

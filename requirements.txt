@@ -3,6 +3,8 @@ uvicorn
 asyncpg
 sqlalchemy[asyncio]
 pydantic
+python-dotenv
 alembic
 pytest
 pytest-asyncio
+httpx

@@ -22,6 +22,27 @@ This financial trading application handles millions of trades, portfolio aggrega
 - Trigger common trading or portfolio updates and confirm audit entries appear consistently, even with a bit of simultaneous system activity.
 - Run a few concurrent requests to observe whether interactions feel more predictable and avoid avoidable stalls.
 
+### Environment
+
+**Python 3.10+** is required (Docker image uses 3.10). Local virtualenv:
+
+```bash
+python3.10 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python --version   # should show 3.10.x
+```
+
+If `python3.10` is missing on macOS: `brew install python@3.10`, then recreate `.venv` as above (remove the old 3.9 venv first: `rm -rf .venv`).
+
+Copy `.env.example` to `.env` and set `DATABASE_URL` (and other variables as needed). Docker Compose loads `.env` for the API service.
+
+### Documentation
+
+- [PRD.md](PRD.md) — requirements and acceptance criteria  
+- [COMPLIANCE.md](COMPLIANCE.md) — regulatory audit trail and controls  
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — layering, transactions, scaling  
+
 ### Helpful Tips
 - The core tables hold millions of rows and are interconnected, but their current structure and indexing patterns create friction for both reporting and logging workloads.
 - Some API endpoints appear to block the event loop because they use synchronous database access or heavy bulk-processing logic. Background audit/event writes may also be running in ways that are not fully safe for async environments or transactions.
